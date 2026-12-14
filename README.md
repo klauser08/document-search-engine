@@ -123,3 +123,13 @@ For buckets, the constructor's `rate` argument means requests per second. For fi
 The current implementation is an in-memory, single-threaded CLI. The demo uses one user ID, while the limiter supports separate allowances for multiple IDs. Per-user state is retained for the lifetime of the limiter. Tokenization is byte-based and intended for the included English text collection.
 
 Further work includes weighted ranking, normalized cache keys, expired-user cleanup, concurrency support, and benchmarks comparing indexed retrieval with a full scan. Performance measurements will be added when those benchmarks are implemented.
+
+
+## Reproducible search benchmarks
+
+```sh
+g++ -O2 -std=c++17 -Wall -Wextra -Wpedantic benchmarks/search_bench.cpp -o /tmp/searchbench
+/tmp/searchbench > results-local.csv
+```
+
+[Recorded results](benchmarks/results.csv). Synthetic corpus of 1k/5k/10k documents; fixed seed 42. Baseline scans pre-tokenized sets with identical scoring and tie breaking. 100 queries per workload, three repetitions, alternating timing order; median of trial mean microseconds per query. Exact results checked outside timing. Cache baseline is the same index without cache; uniform and 90%-hot (four hot keys) workloads of 50k queries, capacities 5 and 128, cold cache each trial. At 10k documents latency reduction 76.0% for common queries and 99.9% for selective queries. Hot workload at capacity 128: 89.98% hit rate and 80.4% lower latency; uniform workload adds overhead. Excludes index construction, disk I/O, network, CLI and memory comparison. Synthetic selectivity and hardware influence results. No production traffic or rate limiter load test. Recorded on shared Linux 6.18.64 VM, Intel Xeon Platinum 8573C, 5 visible CPUs, 4 CPU cgroup quota, 4 GiB memory limit, GCC 14.2.0; timings variable. Source SearchEngine.h blob 493cb346079de8982faca9613333f02708b780ec; LRUCache.h 063ee60d313bc8a5dc2c4d14ff22c5dea7b39b31 (local tested copy differed only by a blank line).
