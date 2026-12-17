@@ -1,0 +1,9 @@
+2026-12-17T22:32:32+05:30
+Linux 6.18.58.1-microsoft-standard-WSL2
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+model name	: Intel(R) Core(TM) Ultra 5 225H
+14
+MemTotal:        7872828 kB
+g++ (Ubuntu 11.4.0-1ubuntu1~22.04.5) 11.4.0
+CXX_FLAGS = -O3 -DNDEBUG -std=c++17
+00894f57113c31fb68fe9d718e99d1bd895b96ce

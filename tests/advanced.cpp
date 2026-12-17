@@ -44,6 +44,16 @@ int main()
         assert(e.ranked(q) == e.ranked(q, true));
     }
 
+    SearchEngine normalized;
+    normalized.add("cat x x x");
+    normalized.add("cat");
+    auto pair = normalized.ranked(normalized.parse("cat"));
+    assert(pair.size() == 2 && pair.front().id == 1);
+    // N = df = 2, avg length = 2.5, short document norm = 0.55.
+    assert(abs(pair.front().score - log(1.2) * 2.2 / 1.66) < 1e-12);
+    invalid([] { SearchEngine bad(NAN, 0.75); });
+    invalid([] { SearchEngine bad(1.2, INFINITY); });
+    invalid([&] { e.parse("a", 1001); });
     SearchEngine x, y;
     auto path = (filesystem::temp_directory_path() /
                  ("dse-" + to_string(chrono::steady_clock::now().time_since_epoch().count())))
