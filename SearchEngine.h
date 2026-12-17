@@ -47,6 +47,8 @@ class SearchEngine
     explicit SearchEngine(double k1 = 1.2, double b = .75);
     static Words tokenize(const std::string &);
     static Query parse(const std::string &, int k = 5, Mode mode = Mode::Any, Rank rank = Rank::BM25);
+    bool save(const std::string &) const;
+    bool restore(const std::string &);
     bool loadDocuments(const std::string &);
     void add(std::string);
     int documentCount() const
