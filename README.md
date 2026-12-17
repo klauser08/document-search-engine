@@ -2,6 +2,26 @@
 
 C++17 full-text search for a local collection. Each searchable line is a document. The engine ranks matches with BM25, supports exact token phrases and returns the best K results. A bounded worker pool lets clients share a read-only index without creating threads per request.
 
+## Try a search
+
+From the repository root on Linux or WSL, build only the CLI with CMake 3.16+, a C++17 compiler and Make. This path does not require Python.
+
+```sh
+cmake -S . -B build/demo -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build/demo --target search_engine -j4
+build/demo/search_engine 1 --all --query '"binary search" tree'
+```
+
+The first field is the document ID and the second is its BM25 score.
+
+```text
+8 5.29783 A binary search tree maintains the property that left children are smaller and right children are larger than the parent node
+```
+
+Use `--file notes.txt` to search your own collection, with one document per line. Omit `--query` for an interactive session. Run `build/demo/search_engine --help` for options.
+
+## How a request runs
+
 ```mermaid
 flowchart LR
   CLI[CLI or batch client] --> S[Validate and normalize]
@@ -19,7 +39,7 @@ flowchart LR
   Q -->|full or stopped| X
 ```
 
-## Build and run
+## Build all targets and run tests
 
 From the repository root on Linux or WSL, use CMake 3.16+, a C++17 compiler, Make and Python 3 for CLI tests. The core uses the standard library.
 
@@ -52,7 +72,7 @@ ctest --test-dir build/debug --output-on-failure
 make -j4 test
 ```
 
-CMake runs the original 71 checks and five Python tests, additional ranking, storage and concurrency checks, and a relevance evaluation smoke test. Make covers the C++ and CLI tests. Assertions remain enabled for Release tests.
+CMake runs the original 71 unit checks and eight Python CLI tests, additional ranking, storage and concurrency checks, and a relevance evaluation smoke test. Make covers the C++ and CLI tests. Assertions remain enabled for Release tests.
 
 ## Reproduce measurements
 
@@ -76,7 +96,7 @@ Five-trial medians on GCC 11.4, Ubuntu WSL2, Intel Core Ultra 5 225H. Direct sea
 
 Eight-worker throughput ranged from 133,067 to 354,104 QPS. These are short in-process bursts. On 12 manually judged queries against the included 20 documents, BM25 and overlap tied at 0.958 MRR. No general quality improvement is established.
 
-See [method and results](docs/benchmark-methodology.md), [raw trials](benchmarks/trials.csv), [architecture and file format](docs/architecture.md) and [interview guide](docs/interview.md).
+See [method and results](docs/benchmark-methodology.md), [raw trials](benchmarks/trials.csv) and [architecture and file format](docs/architecture.md).
 
 ## Scope and origin
 
