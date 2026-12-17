@@ -24,3 +24,15 @@ foreach(test unit_tests advanced concurrent)
   add_test(NAME ${test} COMMAND ${test} WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
 endforeach()
 add_test(NAME cli COMMAND ${Python3_EXECUTABLE} tests/test_cli.py $<TARGET_FILE:search_engine> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+
+
+program(simulator simulator.cpp)
+program(quality benchmarks/quality.cpp)
+add_test(NAME judgments COMMAND quality WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+program(original_workloads benchmarks/search_bench.cpp)
+
+
+program(profile benchmarks/profile.cpp)
+
+
+program(benchmark benchmarks/benchmark.cpp)

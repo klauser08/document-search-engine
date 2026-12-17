@@ -198,6 +198,8 @@ Results SearchEngine::ranked(const Query &q, bool fullSort) const
     for (auto &term : q.terms)
     {
         auto &list = postings(term);
+        if (!filter && scores.empty() && list.size() >= 1024)
+            scores.reserve(list.size());
         double idf = log1p((documents.size() - list.size() + .5) / (list.size() + .5));
         for (auto &p : list)
         {
