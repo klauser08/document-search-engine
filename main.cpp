@@ -2,31 +2,92 @@
 #include <iostream>
 #include <numeric>
 using namespace std;
+
+namespace
+{
+void usage(ostream &out)
+{
+    out << "Usage: search_engine [K] [--file PATH] [--all] [--query TEXT]\n"
+           "  K             Return 1 to 1000 results (default 3).\n"
+           "  --file PATH   Read one document per line (default documents.txt).\n"
+           "  --all         Require every clause (default any).\n"
+           "  --query TEXT  Search once and exit. Quote phrases inside TEXT.\n"
+           "Without --query, start the interactive rate limiter demo.\n";
+}
+void printResults(const Results &results)
+{
+    if (results.empty())
+        cout << "No relevant document found.\n";
+    for (const auto &hit : results)
+        cout << hit.id << " " << hit.score << " " << hit.text << '\n';
+}
+} // namespace
 int main(int argc, char **argv)
 {
-    SearchEngine engine;
-    if (!engine.loadDocuments("documents.txt"))
+    string path = "documents.txt", text;
+    bool once = false, hasK = false, hasFile = false;
+    int k = 3;
+    Mode mode = Mode::Any;
+    for (int i = 1; i < argc; ++i)
     {
-        cout << "Error: could not open documents.txt\n";
+        string arg = argv[i];
+        if (arg == "--help")
+        {
+            usage(cout);
+            return 0;
+        }
+        if (arg == "--all")
+        {
+            mode = Mode::All;
+            continue;
+        }
+        if (arg == "--query" && !once && i + 1 < argc)
+        {
+            once = true;
+            text = argv[++i];
+            continue;
+        }
+        if (arg == "--file" && !hasFile && i + 1 < argc)
+        {
+            hasFile = true;
+            path = argv[++i];
+            continue;
+        }
+        if (!hasK && !arg.empty() && arg.size() <= 4 &&
+            arg.find_first_not_of("0123456789") == string::npos)
+        {
+            k = stoi(arg);
+            hasK = true;
+            if (k >= 1 && k <= 1000)
+                continue;
+        }
+        usage(cerr);
+        return 2;
+    }
+    SearchEngine engine;
+    if (!engine.loadDocuments(path))
+    {
+        cout << "Error: could not open " << path << "\n";
         return 1;
     }
-    cout << "Loaded " << engine.documentCount() << " documents. next / exit / stats / all / any\n";
-    int k = 3;
-    if (argc > 1)
+    if (once)
     {
-        try
+        SearchService service(move(engine), 1, 1, 0);
+        auto response = service.submit("cli", text, k, mode).get();
+        if (response.status == Status::Invalid)
         {
-            size_t used;
-            k = stoi(argv[1], &used);
-            if (used != string(argv[1]).size() || k < 1 || k > 1000)
-                return 2;
-        }
-        catch (...)
-        {
+            cerr << "Invalid query. Check terms, phrase quotes and the 4096-byte limit.\n";
             return 2;
         }
+        if (response.status != Status::Ok)
+        {
+            cerr << "Search failed.\n";
+            return 1;
+        }
+        printResults(response.results);
+        return 0;
     }
-    Mode mode = Mode::Any;
+    cout << "Loaded " << engine.documentCount() << " documents. next / exit / stats / all / any\n";
     for (int stage = 0; stage < 4; ++stage)
     {
         auto algo = stage == 1   ? Algorithm::LEAKY_BUCKET
@@ -77,10 +138,7 @@ int main(int argc, char **argv)
                 continue;
             }
             cout << (r.hit ? "[CACHE HIT]" : "[CACHE MISS]") << endl;
-            if (r.results.empty())
-                cout << "No relevant document found.\n";
-            for (auto &hit : r.results)
-                cout << hit.id << " " << hit.score << " " << hit.text << endl;
+            printResults(r.results);
         }
     }
 }
