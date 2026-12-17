@@ -1,149 +1,86 @@
+#include "SearchService.h"
 #include <iostream>
-#include <string>
-#include "RateLimiter.h"
-#include "LRUCache.h"
-#include "SearchEngine.h"
-
+#include <numeric>
 using namespace std;
-
-// flow: query -> rate limiter -> cache check -> search -> cache result -> print
-
-bool testAlgorithm(Algorithm algo, const string &algoName, const string &algoDesc,
-                   SearchEngine &searchEngine, LRUCache &cache)
+int main(int argc, char **argv)
 {
-    cout << "========================================" << endl;
-    cout << "  " << algoName << endl;
-    cout << "  " << algoDesc << endl;
-    cout << "========================================" << endl;
-    cout << "  Type 'next' to switch algorithm or 'exit' to quit.\n" << endl;
-
-    RateLimiter rl(algo, 3, algo == Algorithm::FIXED_WINDOW ? 5.0 : 1.0);
-    int reqCount = 0;
-
-    while (true)
+    SearchEngine engine;
+    if (!engine.loadDocuments("documents.txt"))
     {
-        cout << "  Enter query: ";
-        string query;
-        if (!getline(cin, query) || query == "exit")
-            return false;
-
-        if (query == "next")
-            break;
-
-        if (query.empty())
-            continue;
-
-        reqCount++;
-        cout << "  Request " << reqCount << ": ";
-
-        if (!rl.allowRequest("user1"))
-        {
-            cout << "REJECTED - rate limit hit\n" << endl;
-            continue;
-        }
-
-        string cachedResult;
-        if (cache.get(query, cachedResult))
-        {
-            cout << "ALLOWED [CACHE HIT]" << endl;
-            cout << "  -> " << cachedResult << "\n" << endl;
-            continue;
-        }
-
-        auto result = searchEngine.search(query);
-        string finalResult = (result.second <= 0) ? "No relevant document found." : result.first;
-
-        cache.put(query, finalResult);
-
-        cout << "ALLOWED [CACHE MISS]" << endl;
-        cout << "  -> " << finalResult << "\n" << endl;
-    }
-
-    cout << endl;
-    return true;
-}
-
-int main()
-{
-    SearchEngine searchEngine;
-    if (!searchEngine.loadDocuments("documents.txt"))
-    {
-        cout << "Error: could not open documents.txt" << endl;
+        cout << "Error: could not open documents.txt\n";
         return 1;
     }
-
-    LRUCache cache(5);
-
-    cout << "\n========================================" << endl;
-    cout << "    Smart Document Search Engine" << endl;
-    cout << "    RAG-Inspired Retrieval System" << endl;
-    cout << "========================================" << endl;
-    cout << "  Loaded " << searchEngine.documentCount() << " documents." << endl;
-    cout << "  Rate Limiter Demo: 3 algorithms, capacity=3\n" << endl;
-    cout << "  Try sending 4+ queries in a row to see rate limiting kick in." << endl;
-    cout << "  Type 'next' to switch to the next algorithm.\n" << endl;
-
-    if (!testAlgorithm(Algorithm::TOKEN_BUCKET, "1. Token Bucket (capacity=3, refill=1/sec)",
-                  "Allows bursts up to capacity, then refills over time.",
-                  searchEngine, cache))
+    cout << "Loaded " << engine.documentCount() << " documents. next / exit / stats / all / any\n";
+    int k = 3;
+    if (argc > 1)
     {
-        cout << "Goodbye!" << endl;
-        return 0;
+        try
+        {
+            size_t used;
+            k = stoi(argv[1], &used);
+            if (used != string(argv[1]).size() || k < 1 || k > 1000)
+                return 2;
+        }
+        catch (...)
+        {
+            return 2;
+        }
     }
-
-    if (!testAlgorithm(Algorithm::LEAKY_BUCKET, "2. Leaky Bucket (capacity=3, leak=1/sec)",
-                  "Allows bursts up to capacity while the bucket drains over time.",
-                  searchEngine, cache))
+    Mode mode = Mode::Any;
+    for (int stage = 0; stage < 4; ++stage)
     {
-        cout << "Goodbye!" << endl;
-        return 0;
-    }
-
-    if (!testAlgorithm(Algorithm::FIXED_WINDOW, "3. Fixed Window (capacity=3, window=5sec)",
-                  "Counts requests per window, resets when window expires.",
-                  searchEngine, cache))
-    {
-        cout << "Goodbye!" << endl;
-        return 0;
-    }
-
-    cout << "========================================" << endl;
-    cout << "  Demo complete. Entering normal search mode." << endl;
-    cout << "  Type 'exit' to quit." << endl;
-    cout << "========================================\n" << endl;
-
-    RateLimiter rateLimiter(Algorithm::TOKEN_BUCKET, 3, 1.0);
-
-    while (true)
-    {
-        cout << "Enter query: ";
+        auto algo = stage == 1   ? Algorithm::LEAKY_BUCKET
+                    : stage == 2 ? Algorithm::FIXED_WINDOW
+                                 : Algorithm::TOKEN_BUCKET;
+        cout << array<const char *, 4>{"Token Bucket", "Leaky Bucket", "Fixed Window",
+                                       "Demo complete. Token Bucket"}[stage]
+             << endl;
+        SearchService service(engine, 2, 32, 5, algo, 3, stage == 2 ? 5 : 1);
         string query;
-        if (!getline(cin, query) || query == "exit")
-            break;
-
-        if (query.empty())
-            continue;
-
-        if (!rateLimiter.allowRequest("user1"))
+        while (true)
         {
-            cout << "Rate limit exceeded. Please wait.\n" << endl;
-            continue;
+            cout << "Enter query: ";
+            if (!getline(cin, query) || query == "exit")
+            {
+                cout << "Goodbye!\n";
+                return 0;
+            }
+            if (query == "next" && stage < 3)
+                break;
+            if (query.empty())
+                continue;
+            if (query == "all" || query == "any")
+            {
+                mode = query == "all" ? Mode::All : Mode::Any;
+                continue;
+            }
+            if (query == "stats")
+            {
+                auto m = service.snapshot();
+                cout << "total " << accumulate(m.counts.begin(), m.counts.end(), size_t{}) << " ok "
+                     << m.counts[0] << " invalid " << m.counts[1] << " limited " << m.counts[2]
+                     << " full " << m.counts[3] << " stopped " << m.counts[4] << " failed "
+                     << m.counts[5] << " workers " << m.workers << " depth " << m.depth
+                     << " hits/misses " << m.hits << "/" << m.misses << " hit% "
+                     << 100. * m.hits / max(size_t(1), m.hits + m.misses) << " QPS " << m.qps
+                     << " us wait/exec/avg/p50/p95/p99 " << m.wait << " " << m.execution << " " << m.avg
+                     << " " << m.p50 << " " << m.p95 << " " << m.p99 << endl;
+                continue;
+            }
+            auto r = service.submit("user1", query, k, mode).get();
+            if (r.status != Status::Ok)
+            {
+                cout << array<const char *, 6>{"",           "invalid query", "rate limit hit",
+                                               "queue full", "stopped",       "internal failure"}[size_t(
+                            r.status)]
+                     << endl;
+                continue;
+            }
+            cout << (r.hit ? "[CACHE HIT]" : "[CACHE MISS]") << endl;
+            if (r.results.empty())
+                cout << "No relevant document found.\n";
+            for (auto &hit : r.results)
+                cout << hit.id << " " << hit.score << " " << hit.text << endl;
         }
-
-        string cachedResult;
-        if (cache.get(query, cachedResult))
-        {
-            cout << "[CACHE HIT] " << cachedResult << "\n" << endl;
-            continue;
-        }
-
-        auto result = searchEngine.search(query);
-        string finalResult = (result.second <= 0) ? "No relevant document found." : result.first;
-
-        cache.put(query, finalResult);
-        cout << "[CACHE MISS] " << finalResult << "\n" << endl;
     }
-
-    cout << "Goodbye!" << endl;
-    return 0;
 }

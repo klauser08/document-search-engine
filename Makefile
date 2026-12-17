@@ -11,9 +11,10 @@ search_engine: main.cpp $(CORE) $(HEADERS)
 build/%: tests/%.cpp $(CORE) $(HEADERS)
 	mkdir -p build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -UNDEBUG $(filter %.cpp,$^) $(LDFLAGS) -pthread -o $@
-test: search_engine build/unit_tests build/advanced
+test: search_engine build/unit_tests build/advanced build/concurrent
 	./build/unit_tests
 	./build/advanced
+	./build/concurrent
 	$(PYTHON) tests/test_cli.py ./search_engine
 clean:
 	rm -rf build

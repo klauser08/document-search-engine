@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -24,136 +25,98 @@ enum class Algorithm
 
 class RateLimiter
 {
-public:
+  public:
     using Clock = std::chrono::steady_clock;
     using Now = std::function<Clock::time_point()>;
 
     // rate means requests/second for buckets and seconds/window for fixed windows.
     // A custom monotonic clock allows deterministic tests without sleeping.
-    RateLimiter(Algorithm algo, double capacity, double rate, Now now = Clock::now)
-        : algo(algo), capacity(capacity), rate(rate), nowProvider(std::move(now))
+    RateLimiter(Algorithm algo, double capacity, double rate, Now now = Clock::now,
+                size_t maxUsers = 10000)
+        : algo(algo), capacity(capacity), rate(rate), nowProvider(std::move(now)), limit(maxUsers)
     {
-        if (!std::isfinite(capacity) || capacity < 1.0 ||
-            capacity > std::numeric_limits<int>::max() || std::floor(capacity) != capacity)
+        if (!std::isfinite(capacity) || capacity < 1.0 || capacity > std::numeric_limits<int>::max() ||
+            std::floor(capacity) != capacity)
             throw std::invalid_argument("Rate limiter capacity must be a positive integer");
         if (!std::isfinite(rate) || rate <= 0.0)
             throw std::invalid_argument("Rate or window duration must be positive and finite");
         if (algo != Algorithm::TOKEN_BUCKET && algo != Algorithm::LEAKY_BUCKET &&
             algo != Algorithm::FIXED_WINDOW)
             throw std::invalid_argument("Unknown rate limiting algorithm");
-        if (!nowProvider)
+        if (!limit || !nowProvider)
             throw std::invalid_argument("A clock provider is required");
     }
 
     bool allowRequest(const std::string &userId)
     {
-        if (algo == Algorithm::TOKEN_BUCKET)
-            return allowTokenBucket(userId);
-        if (algo == Algorithm::LEAKY_BUCKET)
-            return allowLeakyBucket(userId);
-        return allowFixedWindow(userId);
+
+        std::lock_guard<std::mutex> guard(lock);
+        auto now = std::max(last, nowProvider());
+        last = now;
+        if (!users.count(userId) && users.size() >= limit)
+        {
+            cleanupAt(now);
+            if (users.size() >= limit)
+                return false;
+        }
+        auto &s = users.try_emplace(userId, State{algo == Algorithm::TOKEN_BUCKET ? capacity : 0, now})
+                      .first->second;
+        double elapsed = std::chrono::duration<double>(now - s.time).count();
+        if (algo == Algorithm::FIXED_WINDOW)
+        {
+            if (elapsed >= rate)
+                s = {0, now};
+        }
+        else
+        {
+            s.time = now;
+            if (algo == Algorithm::TOKEN_BUCKET)
+            {
+                s.value = std::min(capacity, s.value + elapsed * rate);
+                if (s.value < 1)
+                    return false;
+                --s.value;
+                return true;
+            }
+            s.value = std::max(0.0, s.value - elapsed * rate);
+        }
+        if (s.value + 1 > capacity)
+            return false;
+        ++s.value;
+        return true;
+    }
+    size_t cleanup()
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        last = std::max(last, nowProvider());
+        return cleanupAt(last);
     }
 
-private:
+  private:
     Algorithm algo;
-    double capacity;
-    double rate;
+    double capacity, rate;
     Now nowProvider;
-
-    // bucket fills up to capacity over time, each request costs 1 token
-   
-    struct TokenBucketState
+    size_t limit;
+    std::mutex lock;
+    Clock::time_point last = Clock::time_point::min();
+    struct State
     {
-        double tokens;
-        std::chrono::steady_clock::time_point lastRefillTime;
+        double value;
+        Clock::time_point time;
     };
-    std::unordered_map<std::string, TokenBucketState> tokenBuckets;
-
-    bool allowTokenBucket(const std::string &userId)
+    std::unordered_map<std::string, State> users;
+    size_t cleanupAt(Clock::time_point now)
     {
-        auto now = nowProvider();
-
-        if (tokenBuckets.find(userId) == tokenBuckets.end())
-            tokenBuckets[userId] = {capacity, now};
-
-        auto &state = tokenBuckets[userId];
-
-        double elapsed = std::chrono::duration<double>(now - state.lastRefillTime).count();
-        state.tokens = std::min(capacity, state.tokens + elapsed * rate);
-        state.lastRefillTime = now;
-
-        if (state.tokens >= 1.0)
+        auto before = users.size();
+        // A whole recovery interval guarantees that a fresh user has identical allowance.
+        for (auto it = users.begin(); it != users.end();)
         {
-            state.tokens -= 1.0;
-            return true;
+            double idle = std::chrono::duration<double>(now - it->second.time).count();
+            if (algo == Algorithm::FIXED_WINDOW ? idle >= rate : idle * rate >= capacity)
+                it = users.erase(it);
+            else
+                ++it;
         }
-
-        return false;
-    }
-
-    // water level increases by 1 per request, drains at fixed rate
-    // Admission control: allows bursts up to capacity; does not queue requests.
-    struct LeakyBucketState
-    {
-        double level;
-        std::chrono::steady_clock::time_point lastLeakTime;
-    };
-    std::unordered_map<std::string, LeakyBucketState> leakyBuckets;
-
-    bool allowLeakyBucket(const std::string &userId)
-    {
-        auto now = nowProvider();
-
-        if (leakyBuckets.find(userId) == leakyBuckets.end())
-            leakyBuckets[userId] = {0.0, now};
-
-        auto &state = leakyBuckets[userId];
-
-        double elapsed = std::chrono::duration<double>(now - state.lastLeakTime).count();
-        state.level = std::max(0.0, state.level - elapsed * rate);
-        state.lastLeakTime = now;
-
-        if (state.level + 1.0 <= capacity)
-        {
-            state.level += 1.0;
-            return true;
-        }
-
-        return false;
-    }
-
-    // counts requests in current window, resets when window expires
-    // can allow up to 2x capacity near window boundaries
-    struct FixedWindowState
-    {
-        int count;
-        std::chrono::steady_clock::time_point windowStart;
-    };
-    std::unordered_map<std::string, FixedWindowState> fixedWindows;
-
-    bool allowFixedWindow(const std::string &userId)
-    {
-        auto now = nowProvider();
-
-        if (fixedWindows.find(userId) == fixedWindows.end())
-            fixedWindows[userId] = {0, now};
-
-        auto &state = fixedWindows[userId];
-
-        double elapsed = std::chrono::duration<double>(now - state.windowStart).count();
-
-        if (elapsed >= rate)
-        {
-            state.count = 0;
-            state.windowStart = now;
-        }
-
-        if (state.count < (int)capacity)
-        {
-            state.count++;
-            return true;
-        }
-
-        return false;
+        return before - users.size();
     }
 };
