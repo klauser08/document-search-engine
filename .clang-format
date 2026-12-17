@@ -1,0 +1,4 @@
+BasedOnStyle: Microsoft
+ColumnLimit: 105
+IndentWidth: 4
+PointerAlignment: Right

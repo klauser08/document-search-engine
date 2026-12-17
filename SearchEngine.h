@@ -1,133 +1,72 @@
 #pragma once
-
-#include <cctype>
-#include <fstream>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
-// loads documents.txt and finds the best matching document for a query
-// uses an inverted index built at load time for efficient retrieval
-//
-// inverted index maps each word -> list of document indices that contain it
-// so instead of scanning all documents per query, we only look at relevant ones
-//
-// example:
-//   "binary" -> [0, 4, 7]
-//   "search" -> [0, 2, 4]
-//   "tree"   -> [0, 6]
-
+enum class Rank
+{
+    Overlap,
+    BM25
+};
+enum class Mode
+{
+    Any,
+    All
+};
+using Words = std::vector<std::string>;
+struct Query
+{
+    std::vector<Words> clauses;
+    Words terms;
+    Mode mode;
+    Rank rank;
+    int k;
+    std::string key() const;
+};
+struct Result
+{
+    uint32_t id;
+    double score;
+    std::string text;
+    bool operator==(const Result &r) const
+    {
+        return id == r.id && score == r.score && text == r.text;
+    }
+};
+using Results = std::vector<Result>;
+struct Posting
+{
+    uint32_t id;
+    std::vector<uint32_t> positions;
+};
 class SearchEngine
 {
-public:
-    bool loadDocuments(const std::string &filePath)
-    {
-        std::ifstream file(filePath);
-
-        if (!file.is_open())
-            return false;
-
-        // A successful load replaces the previous collection.
-        documents.clear();
-        invertedIndex.clear();
-
-        std::string line;
-        while (getline(file, line))
-        {
-            if (!tokenize(line).empty())
-            {
-                int docId = (int)documents.size();
-                documents.push_back(line);
-                buildIndex(line, docId);
-            }
-        }
-
-        return true;
-    }
-
-    // returns {bestDoc, score}
-    // only looks at documents that share at least one word with the query
-    std::pair<std::string, int> search(const std::string &query) const
-    {
-        std::unordered_set<std::string> queryWords = tokenize(query);
-
-        // gather candidate document ids using inverted index
-        std::unordered_map<int, int> scores;
-
-        for (const std::string &word : queryWords)
-        {
-            auto it = invertedIndex.find(word);
-            if (it != invertedIndex.end())
-            {
-                for (int docId : it->second)
-                    scores[docId]++;
-            }
-        }
-
-        // find highest scoring document
-        std::string bestDoc = "";
-        int bestScore = 0;
-        int bestDocId = -1;
-
-        for (auto &[docId, score] : scores)
-        {
-            if (score > bestScore || (score == bestScore && docId < bestDocId))
-            {
-                bestScore = score;
-                bestDocId = docId;
-                bestDoc = documents[docId];
-            }
-        }
-
-        return {bestDoc, bestScore};
-    }
-
+  public:
+    explicit SearchEngine(double k1 = 1.2, double b = .75);
+    static Words tokenize(const std::string &);
+    static Query parse(const std::string &, int k = 5, Mode mode = Mode::Any, Rank rank = Rank::BM25);
+    bool save(const std::string &) const;
+    bool restore(const std::string &);
+    bool loadDocuments(const std::string &);
+    void add(std::string);
     int documentCount() const
     {
-        return (int)documents.size();
+        return static_cast<int>(documents.size());
     }
+    double average() const
+    {
+        return documents.empty() ? 0 : double(total) / documents.size();
+    }
+    const std::vector<Posting> &postings(const std::string &) const;
+    Results ranked(const Query &, bool fullSort = false) const;
+    std::pair<std::string, int> search(const std::string &) const;
 
-private:
+  private:
+    double k1, b;
+    uint64_t total = 0;
     std::vector<std::string> documents;
-    std::unordered_map<std::string, std::vector<int>> invertedIndex;
-
-    // lowercases and splits text into a set of words
-    static std::unordered_set<std::string> tokenize(const std::string &text)
-    {
-        std::unordered_set<std::string> words;
-        std::string cur;
-
-        for (char c : text)
-        {
-            if (std::isalnum((unsigned char)c))
-            {
-                cur += (char)std::tolower((unsigned char)c);
-            }
-            else
-            {
-                if (!cur.empty())
-                {
-                    words.insert(cur);
-                    cur.clear();
-                }
-            }
-        }
-
-        if (!cur.empty())
-            words.insert(cur);
-
-        return words;
-    }
-
-    // called once per document at load time
-    // maps every word in the document to this document's id
-    void buildIndex(const std::string &doc, int docId)
-    {
-        std::unordered_set<std::string> words = tokenize(doc);
-
-        for (const std::string &word : words)
-            invertedIndex[word].push_back(docId);
-    }
+    std::vector<uint32_t> lengths;
+    std::unordered_map<std::string, std::vector<Posting>> invertedIndex;
 };

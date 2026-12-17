@@ -1,0 +1,11 @@
+type,docs,workload,queries,capacity,baseline_us,optimized_us,hits
+index,1000,selective,100,0,164.492,1.31109,0
+index,1000,common,100,0,118.024,51.601,0
+index,5000,selective,100,0,1362.86,2.54394,0
+index,5000,common,100,0,1022.56,271.346,0
+index,10000,selective,100,0,2785.13,3.36686,0
+index,10000,common,100,0,2019.63,485.671,0
+cache,10000,uniform,50000,5,1.21624,1.56762,21
+cache,10000,uniform,50000,128,1.47293,1.59804,655
+cache,10000,hot90,50000,5,1.1715,0.314732,41918
+cache,10000,hot90,50000,128,1.22668,0.239911,44991
